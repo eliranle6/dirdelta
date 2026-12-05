@@ -739,3 +739,21 @@ button[class*="tone-"]:disabled { color: var(--disabled); }
 .dialog .warnbox { border: 1px solid var(--red); border-left-width: 4px; border-radius: 8px; padding: 8px 10px; background: color-mix(in srgb, var(--red) 8%, var(--card)); }
 .dialog .dialogerror { color: var(--red); white-space: pre-wrap; }
 .dialog code { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+
+/* A sync's plan, under Review plan: its counts, and Fill the plan ▾, whose menu opens in the bar, under them (the bar
+   scrolls: one over it would be cut off) */
+.actsec.planline { padding-top: 0; }
+.plan { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; width: 100%; font-size: 13px; }
+.plan .planwhat { flex: 1 1 auto; min-width: 0; line-height: 1.8; }
+.plan .plancount { white-space: nowrap; }
+.plan > .fillbutton { margin-left: auto; }
+.fillmenu { flex: 1 1 100%; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 4px;
+  display: flex; flex-direction: column; gap: 2px; }
+.fillmenu[hidden] { display: none; }
+.fillmenu > .note { padding: 4px 10px; }
+.fillmenu .compareway { display: block; text-align: left; white-space: normal; padding: 7px 10px; background: transparent;
+  border: 1px solid transparent; border-radius: 8px; }
+.fillmenu .compareway b { display: block; line-height: 1.7; }
+.fillmenu .compareway:hover:not(:disabled), .fillmenu .compareway:focus-visible { border-color: var(--line); background: var(--bg); }
+.fillmenu .compareway:disabled { opacity: .55; }
+.fillmenu .compareway .note { display: block; font-size: 12px; line-height: 1.35; }

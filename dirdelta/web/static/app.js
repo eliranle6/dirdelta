@@ -1329,6 +1329,7 @@ function renderPickerActions() {
   const section = (title, buttons, extra) => buttons.length ?
     el('div', {class: 'actsec' + (extra ? ' ' + extra : '')}, title ? el('div', {class: 'seclabel'}, title) : '', buttons) : '';
   document.getElementById('actions').replaceChildren(checkedLine(screen), section('', main, 'main'),
+    view.sides && screen.states.length ? section('', [planLine()], 'planline') : '',
     isSyncFilesTree(screen) && actionsOpen() ? section('', quickActions(screen, selected), 'quick') : '',
     section(screen.mode === 'list' ? '' : 'On ' + selected, onSelection),
     section(screen.side ? 'In ' + screen.side.root : '', side), section('Misc', general));
@@ -1363,6 +1364,84 @@ function markRow(screen) {
   });
   return el('div', {class: 'markrow'}, ...buttons);
 }
+
+// A sync's plan, under its Review plan button: what the marks make so far, each kind counted in its color ("copy 12 to
+// B · remove 3 from A"), and Fill the plan ▾: the usual plans of the files shown (as Show: filters them) in one go
+function planLine() {
+  const counts = new Map();
+  for (const path of view.items) {
+    const info = view.info.get(path);
+    if (info.t !== 'f') continue;
+    const kind = plannedKind(info.g, info.st);
+    if (!kind) continue;
+    // (Which replica it changes: copying into, removing from, replacing in, moving in)
+    const side = info.st === 'to-b' ? 1 : 0, key = kind + ':' + side;
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  const order = ['copy', 'replace', 'move', 'remove'];
+  const parts = [...counts].sort(([one], [other]) => order.indexOf(one.split(':')[0]) - order.indexOf(other.split(':')[0]) || one.localeCompare(other))
+    .map(([key, count]) => { const [kind, side] = key.split(':');
+      return el('span', {class: 'plancount'}, el('span', {class: 'c-' + PLANNED[kind][1]}, PLANNED[kind][0].trim().split(' ')[0].toLowerCase() + ' ' + count.toLocaleString()),
+        ' ' + PLANNED[kind][0].trim().split(' ').slice(1).join(' ') + ' ', sideName(view.sides[+side])); });
+  return el('div', {class: 'plan'}, el('span', {class: 'planwhat'}, parts.length ? ['Plan: ', ...parts.flatMap((part, i) => i ? [' · ', part] : [part])] :
+    el('span', {class: 'note'}, 'Mark files with ⇒ ⇐, or fill the plan at once:')), ...fillMenu());
+}
+
+// The usual plans, each a click: [its words, (its files' group) => the state it puts them in, or null to leave them
+// as they are]. Copying both ways leaves the moved pairs (copying each would leave the file twice in both) and the files
+// that differ (which version wins is the user's to say) as they are
+function planPresets() {
+  const [a, b] = view.sides;
+  return [
+    [['Copy what\'s missing, both ways'], 'Each gets the files only the other has: nothing is removed',
+      group => group === 'only-a' ? 'to-b' : group === 'only-b' ? 'to-a' : null],
+    [['Remove the files only in ', sideName(a)], 'Leaves the other marks as they are',
+      group => group === 'only-a' ? 'to-a' : null],
+    [['Remove the files only in ', sideName(b)], 'Leaves the other marks as they are',
+      group => group === 'only-b' ? 'to-b' : null],
+    [['Make ', sideName(b), ' exactly like ', sideName(a)], 'Copies ' + a.name + '\'s files, removes the ones only ' + b.name + ' has, ' + a.name + '\'s versions over ' + b.name + '\'s',
+      () => 'to-b'],
+    [['Make ', sideName(a), ' exactly like ', sideName(b)], 'Copies ' + b.name + '\'s files, removes the ones only ' + a.name + ' has, ' + b.name + '\'s versions over ' + a.name + '\'s',
+      () => 'to-a'],
+    [['Clear the plan'], 'Every file left as it is', () => view.screen.states[0].name],
+  ];
+}
+
+function fillMenu() {
+  const shown = view.items.filter(shownFile);
+  const filtered = isFiltered(), first = view.screen.states[0].name;
+  const items = planPresets().map(([words, note, stateOf]) => {
+    // (By state: the files it marks, of the ones shown, where their group allows it)
+    const byState = new Map();
+    for (const path of shown) {
+      const info = view.info.get(path), state = stateOf(info.g);
+      if (!state || (info.a && info.a.length && !info.a.includes(state)) || (info.st || first) === state) continue;
+      if (!byState.has(state)) byState.set(state, []);
+      byState.get(state).push(path);
+    }
+    const count = [...byState.values()].reduce((sum, paths) => sum + paths.length, 0);
+    return el('button', {class: 'compareway', disabled: !count, onclick: async () => {
+      view.fillOpen = false;
+      // (Shown at once, as a mark is, markNow(); then told to the run)
+      for (const [state, paths] of byState) for (const path of paths) view.info.get(path).st = state;
+      redrawNow([...byState.values()].flat(), view.selected);
+      for (const [state, paths] of byState) await act('state', {paths, name: state});
+    }}, el('b', {}, ...words), el('span', {class: 'note'}, count ? note + ' (' + count.toLocaleString() + ' file' + (count === 1 ? '' : 's') + ' to mark)' : 'Nothing to change'));
+  });
+  const menu = el('div', {class: 'fillmenu', hidden: !view.fillOpen},
+    filtered ? el('div', {class: 'note'}, 'Of the ' + shown.length.toLocaleString() + ' files shown') : '', ...items);
+  const button = el('button', {class: 'small fillbutton', 'aria-expanded': String(!!view.fillOpen), title: 'Mark many files at once',
+    onclick: () => { view.fillOpen = !view.fillOpen; renderPickerActions(); }}, 'Fill the plan ' + (view.fillOpen ? '▴' : '▾'));
+  return [button, menu];
+}
+
+// (Fill the plan's menu closed by a click outside it, or Escape)
+document.addEventListener('click', event => {
+  if (view.fillOpen && !event.target.closest('.fillbutton, .fillmenu')) { view.fillOpen = false; renderPickerActions(); }
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && view.fillOpen) { view.fillOpen = false; renderPickerActions(); event.stopPropagation(); }
+}, true);
 
 // How many files are marked (in a state but the first, "leave as is")
 function markedCount(only = () => true) {
