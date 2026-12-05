@@ -227,6 +227,7 @@ The map (each module's docstring's first line; generated from the code):
   - `comparing.py`: Comparing, on request, the files two replicas both have at the same paths, of the same size, whose hashes aren't both known
   - `dirsync_main.py`: Sync mode: the menu of a pair of replicas, until it goes back to the start menu
   - `options.py`: The sync menu's lines: whether the two are in sync, and each way's option
+  - `relisting.py`: A sync menu's replicas read again in the background (Relisting): Rescan and Refresh from Google Drive, the menu shown meanwhile, saying so
   - `replica_ops.py`: What a sync does to its replicas outside its screens: what one lacks of the other, reading them anew, and whet...
   - `sync_menu.py`: The sync menu of a pair of replicas (SyncMenu): each way's files, the files that differ, reading the replicas anew, hashing the local ones' files (Hash the replicas' files...: all, or all but the media files, or pausing it), ...
   - `ways.py`: A sync's two ways (src's files that dst lacks), and the files that differ, found in the background
@@ -243,6 +244,7 @@ The map (each module's docstring's first line; generated from the code):
 - `trees/`: Trees of a replica's files: the base DirTree, a local dir's, listing and diffing local dirs, and paths
   - `dirdiff.py`: Diffing two local dirs with the dirdiff program (from the lib/treepicker submodule): it scans them in C++, muc...
   - `entries.py`: The data of DirTree's nodes: a DirEntry for a dir, a FileEntry for a file.
+  - `listing.py`: One listing of a replica's files at a time (of(path)): a comparison's and a sync menu's reading of it wait for each other
   - `localscan.py`: One listing of a local dir, for all that lists one: by one find (faster than os.walk, see docs), its files and...
   - `paths.py`: Replica paths, as given on the command line: a cloud (Google Drive) one starts with the component 'cloud' (e.g...
   - `replicafactory.py`: The tree of a replica, made from its path: a local dir's or a Drive folder's
@@ -337,14 +339,32 @@ menu chose is then checked to be there (`choose_replicas.are_there()`). No curse
 missing or failing), `DriveCacheError`, `replicas.ReplicasError` or
 `mounts.MountsError` exits with its message.
 
-### Compare again: `web/comparing.py`
+### Compare again: `web/comparing/`
 
-The Replicas page's ↻ Compare again (a pair's) and Compare all again read both sides' file lists anew in the
-background (a local one's from its disk, a Drive one's from Drive, `refresh_cache()`), find what each lacks by path
-(`replica_ops.find_missing()`, as a sync's menu does) and note it as the pair's comparison (`note_compared()`, with
-each side's total), so its status is as they are now without opening a sync. One pair at a time; `/api/home`'s
-`comparing` says what each is doing (reading which side, comparing) or the error it stopped at (a disk not mounted,
-Drive not signed in).
+The Replicas page's ↻ Compare again ▾ (a pair's) and Compare all again ▾ open a small menu of two ways:
+- **Quick**: both sides' file lists read anew in the background (a local one's from its disk, a Drive one's from
+  Drive, `refresh_cache()`), what each lacks found by path (`replica_ops.find_missing()`, as a sync's menu does), and
+  the files both have that differ (`differing.find()`: by size, or by hashes where both are known, without reading
+  any file; modification times only say which is newer, never that they differ, as copies may have their copy's time).
+- **Deep**: the same, but each local replica's files not hashed yet are all hashed first (its hashing job, as its
+  card's Hash its files, media files too: `pair._hash()`, waiting till it's done, failing if it's paused), so the files
+  of the same size are compared by contents too (Drive's by Drive's SHA-1). Slow on a big replica: it's asked for.
+
+Either is noted as the pair's comparison (`note_compared()`, with each side's total, `differ`, `uncompared` (of the same
+size, contents not compared) and `deep`), so its status is as they are now without opening a sync. One pair at a
+time (`running.py`), and a pair once: asked again while it's compared or waiting (either way round, by any user) it
+isn't (`start()` returns how many it asked); `/api/home`'s `comparing` says what each is doing (listing or hashing
+which side, how far, comparing) or the error it stopped at (a disk not mounted, Drive not connected). A replica's
+files are listed by one at a time (`trees/listing.py`): a sync's menu reading it again waits for a comparison's
+listing of it, and the other way round.
+
+### Reading a replica again from a sync's menu: `sync/relisting.py`
+
+A sync menu's Rescan (a local replica's) and Refresh from Google Drive (a Drive one's) read it in the background: the
+menu is shown again at once, the option greyed out saying it's in progress and the sync state "Reading X's files
+again...", so the user can go on (or go back to the Replicas page, where the sync shows going on); once it's read,
+the menu finds what each way lacks anew. An option that uses the trees (a way's files, Sync, Compare) waits for the
+reading first. A failed one says why on its option ("last time: couldn't: ...").
 
 ### Removing whole local dirs: `trees/localdiskdirtree/whole_dirs.py`
 

@@ -88,20 +88,25 @@ class Replicas(ReplicaLists):
         else:
             self.looks.pop(key, None)
 
-    def note_compared(self, path_a, path_b, only_a, only_b, when, totals=None):
+    def note_compared(self, path_a, path_b, only_a, only_b, when, totals=None, differ=None, uncompared=None, deep=False):
         """Note that a sync just found (when, a datetime) that a had only_a files b lacked, and b
-        only_b that a lacked (and, if given, totals: how many files each had)"""
+        only_b that a lacked (and, if given, totals: how many files each had; differ: how many both had
+        that differ, by size or by hashes known, and uncompared: how many of the same size whose contents
+        weren't compared; deep: whether the local ones' files were all hashed first)"""
         pair = pair_of(path_a, path_b)
         item = {'pair': list(pair), 'only': [only_a, only_b], 'when': _time(when)}
         if totals is not None:
             item['total'] = list(totals)
+        if differ is not None:
+            item.update(differ=differ, uncompared=uncompared, deep=bool(deep))
         self.compared = [item] + [
             old for old in self.compared if not _is_same_pair(old['pair'], pair)]
         del self.compared[MAX_HISTORY + len(self.favorites):]
 
     def comparison(self, path_a, path_b):
         """What a sync last found of the pair, a's first: {'only': [a's files b lacked, b's a lacked],
-        'when': 'YYYY-MM-DD HH:MM', 'total': [how many files each had] or None (not noted then)}; or
+        'when': 'YYYY-MM-DD HH:MM', 'total': [how many files each had] or None (not noted then), 'differ',
+        'uncompared', 'deep': as note_compared()'s (None, None, False if not noted then)}; or
         None if it was never compared"""
         pair = pair_of(path_a, path_b)
         for item in self.compared:
@@ -111,7 +116,8 @@ class Replicas(ReplicaLists):
                 total = item.get('total')
                 if total is not None and not is_same_order:
                     total = list(reversed(total))
-                return {'only': list(only), 'when': item['when'], 'total': list(total) if total else None}
+                return {'only': list(only), 'when': item['when'], 'total': list(total) if total else None,
+                        'differ': item.get('differ'), 'uncompared': item.get('uncompared'), 'deep': item.get('deep', False)}
         return None
 
     def note_seen(self, identity, path, entry, when):

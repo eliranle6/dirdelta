@@ -15,6 +15,7 @@ from dirdelta.screens import hashes_screen
 from dirdelta.sync import comparing
 from dirdelta.sync import replica_ops
 from dirdelta.sync import combined
+from dirdelta.sync.relisting import Relisting
 from dirdelta.sync import view
 from dirdelta.sync import viewing
 from dirdelta.sync.options import STATE, STATE_POINTS, SYNC_ALL, Action, state_lines, sync_all_shown_as
@@ -80,6 +81,10 @@ class SyncMenu(viewing.Viewing):
         self.rescans = {"Rescan %s" % (names[path],): replica
                         for replica, path in ((self.replica_a, self.replica_a_path), (self.replica_b, self.replica_b_path))
                         if localdiskdirtree.is_local(replica)}
+        # (Both read again in the background, the menu shown meanwhile: relisting.py)
+        self.relisting = Relisting()
+        self.paths = {self.replica_a: self.replica_a_path, self.replica_b: self.replica_b_path}
+        self.names = {self.replica_a: names[self.replica_a_path], self.replica_b: names[self.replica_b_path]}
         # The files of the same size compared on request (see comparing.py), a's way
         self.compared = {}
         for way in self.ways:
@@ -132,6 +137,12 @@ class SyncMenu(viewing.Viewing):
 
     def _do(self, option):
         """Do what option of the menu (one of a way, a rescan's or a refresh's) says"""
+        # A replica read again in the background: the menu's shown again at once, saying it's in progress
+        if option in self.rescans or option in self.refreshes:
+            self._relist(self.rescans.get(option) or self.refreshes[option])
+            return
+        # (What's done next uses the replicas' trees: a reading of one goes on to its end first)
+        self.relisting.wait(self.names.get)
         # An action may change the trees (or dirs) that the other way may still be diffing, so
         # both are waited for
         if not all(way.missing.done() and way.differs.done() for way in self.ways):
@@ -144,26 +155,6 @@ class SyncMenu(viewing.Viewing):
                                   self.indexes[self.replica_b], self.compared)
                 self._find_differing()
             return
-        if option in self.rescans:
-            if replica_ops.rescan_replica(self.rescans[option]):
-                self.indexes[self.rescans[option]].invalidate()
-                for way in self.ways:
-                    # Its files may have other contents now
-                    way.checked.clear()
-                self.compared.clear()
-                self._find_all()
-                for job in hashes_screen.jobs_of([self.rescans[option]]):
-                    job.scan_in_background()
-            return
-        if option in self.refreshes:
-            if replica_ops.refresh_replica(self.refreshes[option]):
-                self.indexes[self.refreshes[option]].invalidate()
-                for way in self.ways:
-                    # Its files may have other contents now
-                    way.checked.clear()
-                self.compared.clear()
-                self._find_all()
-            return
         if option == SYNC_ALL:
             # Its differences in one screen, in the view chosen there (viewing.py), until the user goes back
             self.sync_view()
@@ -172,6 +163,31 @@ class SyncMenu(viewing.Viewing):
         scope = next((scope for scope, label in self.action_labels.items() if label == option), None)
         if scope is not None:
             self.sync_view(scope, view.ACT)
+
+    def _relist(self, replica):
+        """Read the replica's files again, in the background, once what each way finds now is found (it reads the trees)"""
+        futures = [way.missing for way in self.ways] + [way.differs for way in self.ways]
+        local = localdiskdirtree.is_local(replica)
+
+        def read():
+            concurrent.futures.wait(futures)
+            if local:
+                replica.rescan()
+            else:
+                replica.refresh_from_drive('')
+        self.relisting.start(replica, self.paths[replica], read)
+
+    def _relisted(self, replica):
+        """The replica was read again: what each way lacks found anew"""
+        self.indexes[replica].invalidate()
+        for way in self.ways:
+            # Its files may have other contents now
+            way.checked.clear()
+        self.compared.clear()
+        self._find_all()
+        if localdiskdirtree.is_local(replica):
+            for job in hashes_screen.jobs_of([replica]):
+                job.scan_in_background()
 
     def _still_differ(self):
         """Whether the replicas still differ, once each way's found again (False if that failed)"""
@@ -221,6 +237,8 @@ class SyncMenu(viewing.Viewing):
     def shown_as(self):
         """The menu's options as they're shown now: each way's count, the state line, the
         dashboard's and the refreshes' notes"""
+        for replica in self.relisting.done():
+            self._relisted(replica)
         if self.as_hashed.is_due(self.ways[0].differs):
             self._find_differing()
         # (What each way found, noted as soon as it's found, not only once the user picks an option: one leaving the
@@ -244,6 +262,15 @@ class SyncMenu(viewing.Viewing):
             shown[label] = picker.styled([(label + " ", None), (
                 "(%s list read %s)" % (replicainfo.CACHE_MARK, read.strftime('%d.%m.%Y %H:%M')) if read else "",
                 replicainfo.freshness(read))])
+        # A replica being read again: its option greyed out, saying so, and the state as not known till it's read
+        for options, doing in ((self.rescans, "rescanning"), (self.refreshes, "reading it from Google Drive")):
+            for label, replica in options.items():
+                found = self.relisting.shown_as(replica, label, doing)
+                if found is not None:
+                    shown[label] = found
+        if self.relisting.going:
+            shown[STATE] = picker.Skipped(picker.styled([("Reading %s's files again..." % (
+                " and ".join(self.names[replica] for replica in self.relisting.going),), 'grey')]))
         return shown
 
 

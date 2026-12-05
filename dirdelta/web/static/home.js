@@ -301,10 +301,35 @@ function comparingOf(pair, comparing) {
   return (comparing || []).find(one => (one.a === pair.a && one.b === pair.b) || (one.a === pair.b && one.b === pair.a));
 }
 
-// Compare a pair again, or (pair null) all of them, in the background; the page then shows how it goes
-async function compareAgain(pair) {
-  await api('POST', '/api/pairs/compare', pair ? {a: pair.a, b: pair.b} : {all: true});
+// Compare a pair again, or (pair null) all of them, in the background, quick or deep; the page then shows how it goes
+async function compareAgain(pair, deep) {
+  // (Asked already, by another page meanwhile: it's shown going on, as it is)
+  await api('POST', '/api/pairs/compare', Object.assign(pair ? {a: pair.a, b: pair.b} : {all: true}, {deep}));
   load();
+}
+
+// What compares a pair again (or all of them): a button opening a small menu of the two ways, quick and deep
+function compareMenu(pair, text) {
+  const way = (deep, title, note) => el('button', {class: 'compareway', onclick: () => { menu.hidden = true; compareAgain(pair, deep); }},
+    el('b', {}, title), el('span', {class: 'note'}, note));
+  const menu = el('div', {class: 'comparemenu', hidden: true},
+    way(false, 'Quick', 'Both file lists read again: the files only one has, and the ones both have of other sizes (or of other hashes, where both are known)'),
+    way(true, 'Deep', 'The same, and the local replicas\' files not hashed yet are all read and hashed first, so the ones of the same size are compared by contents too: slow on a big replica'));
+  const button = el('button', {class: 'small quiet', 'aria-expanded': 'false', title: 'Compare them again (nothing is changed)', onclick: () => {
+    menu.hidden = !menu.hidden;
+    button.setAttribute('aria-expanded', String(!menu.hidden));
+  }}, text + ' ▾');
+  return el('span', {class: 'comparepick'}, button, menu);
+}
+
+// What a pair being compared again is doing, in words
+function comparingText(pair, again) {
+  const name = path => path === pair.a ? pair.nameA : pair.nameB;
+  const how = again.deep ? 'Deep compare: ' : 'Quick compare: ';
+  if (again.doing === 'waiting') return how + 'waiting';
+  if (again.doing === 'comparing') return how + 'comparing';
+  if (again.doing.startsWith('listing ')) return how + 'listing ' + name(again.doing.slice(8)) + '\'s files';
+  return how + 'hashing ' + name(again.doing.slice(8)) + '\'s files' + (again.share !== null && again.share !== undefined ? ' (' + Math.floor(100 * again.share) + '%)' : '');
 }
 
 function pairRow(pair, running, user, comparing) {
@@ -336,12 +361,18 @@ function pairRow(pair, running, user, comparing) {
         [onlyA ? [onlyA.toLocaleString() + ' only in ', replicaLabel(pair.a, pair.nameA)] : '',
           onlyB ? [onlyB.toLocaleString() + ' only in ', replicaLabel(pair.b, pair.nameB)] : ''].filter(Boolean).flatMap((part, i) => i ? [' · ', ...part] : part)),
       percent === null ? el('span', {class: 'note'}, 'A % shows from the next comparison.') : ''));
+    // (The files both have that differ, by size or by hashes known; and the ones of the same size not compared by contents)
+    if (synced.differ !== null && synced.differ !== undefined) parts.push(el('div', {class: 'syncline'},
+      el('span', {}, synced.differ ? synced.differ.toLocaleString() + ' at the same paths differ' : 'None at the same paths differ'),
+      synced.uncompared ? el('span', {class: 'note', title: 'Their sizes are the same, but a hash of one side or the other isn\'t known: a deep compare hashes them'},
+        synced.uncompared.toLocaleString() + ' of the same size not compared by contents') : ''));
     if (stale) parts.push(el('div', {class: 'syncline'}, el('span', {}, pair.changedSince.join(' and ') + ' changed since then.'),
       el('span', {class: 'note'}, 'Compare them again (↻ below), or sync them.')));
   }
   const fresh = [];
   // (When they were compared, in one short line with the Sync button: its time in its tone, fresh or old)
-  if (pair.state.when) fresh.push(el('span', {class: 'note comparedat'}, 'As of last compare: ', el('span', {class: 'tone-' + compared.tone}, compared.text)));
+  if (pair.state.when) fresh.push(el('span', {class: 'note comparedat'}, 'As of last ' + (synced && synced.deep ? 'deep ' : '') + 'compare: ',
+    el('span', {class: 'tone-' + compared.tone}, compared.text)));
 
   // (A pair the user added besides the main replica's: it can be taken away)
   if (pair.extra) fresh.push(el('button', {class: 'tiny', onclick: async () => { await api('POST', '/api/pairs/remove', {a: pair.a, b: pair.b}); load(); }}, '✕ Remove this pair'));
@@ -352,10 +383,9 @@ function pairRow(pair, running, user, comparing) {
     el('button', {class: 'small', onclick: () => start({kind: 'pair', a: pair.a, b: pair.b})}, 'Sync');
   // (Compare again: both file lists read anew, the status then as they are now; while it goes on, what it's doing)
   const again = comparingOf(pair, comparing);
-  if (again && again.doing) fresh.push(el('span', {class: 'note comparing'}, waiting(again.doing === 'waiting' ? 'Waiting to compare' :
-    again.doing === 'comparing' ? 'Comparing' : 'Reading ' + (again.doing.slice(8) === pair.a ? pair.nameA : pair.nameB))));
-  else fresh.push(el('button', {class: 'small quiet', title: 'Read both file lists again and compare them (nothing is changed)',
-    onclick: () => compareAgain(pair)}, '↻ Compare again'));
+  // (One comparison of a pair at a time: while it goes on, no other is offered)
+  if (again && again.doing) fresh.push(el('span', {class: 'note comparing'}, waiting(comparingText(pair, again))));
+  else fresh.push(compareMenu(pair, '↻ Compare again'));
   if (again && again.error) parts.push(el('div', {class: 'note c-red'}, "Couldn't compare again: " + again.error));
   return el('div', {class: 'item pair' + (syncing ? ' syncing' : '')}, el('span', {class: 'syncmark c-' + (stale ? 'yellow' : pair.state.color)}, stale ? '?' : pair.state.mark),
     el('span', {class: 'what'}, el('b', {class: 'pairline'}, pair.favorite ? '★' : '', replicaLabel(pair.a, pair.nameA), '⇄',
@@ -604,8 +634,7 @@ function replicasPage(data) {
       {jump: kindJump('pairs', 'sync', 'Sync status', !data.pairs.length ? 'No pair yet' : apart ? apart + ' of ' + data.pairs.length + ' pairs out of step' : unknown ? unknown + ' of ' + data.pairs.length + ' pairs not known' : 'All in step',
         !data.pairs.length || data.pairs.some(pair => pair.state.kind === 'branched') ? 'bad' : apart || unknown ? 'warn' : 'ok'),
        block: kindBlock('pairs', 'sync', 'Sync status', '', mainNote(data),
-         data.pairs.length > 1 ? el('div', {class: 'compareall'}, el('button', {class: 'small quiet', onclick: () => compareAgain(null),
-           title: 'Read every pair\'s file lists again and compare them (nothing is changed)'}, '↻ Compare all again')) : '',
+         data.pairs.length > 1 ? el('div', {class: 'compareall'}, compareMenu(null, '↻ Compare all again')) : '',
          pairs, pairAdder(data), other)},
       {jump: kindJump('replicas', 'replicas', 'Replicas', there + ' out of ' + data.replicas.length + ' available',
         !data.replicas.length || !there ? 'bad' : there < data.replicas.length ? 'warn' : 'ok'),
@@ -624,7 +653,8 @@ function scrollToPart() {
 async function load() {
   clearTimeout(timer);
   // (A replica's name being typed: the page isn't redrawn under it, until it's saved or cancelled)
-  if (document.querySelector('.namer')) {
+  // (Nor while the menu of how to compare a pair is open)
+  if (document.querySelector('.namer, .comparemenu:not([hidden])')) {
     timer = setTimeout(load, 2000);
     return;
   }

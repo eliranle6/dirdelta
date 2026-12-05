@@ -151,11 +151,14 @@ def pair_info(path_a, path_b, names, known_replicas):
 
 def _synced(comparison):
     """How much of the pair was in step when it was last compared: {'onlyA', 'onlyB', 'totalA', 'totalB',
-    'share': the files both had, of all either had (0-1; None if the totals weren't noted then)}, or None"""
+    'share': the files both had, of all either had (0-1; None if the totals weren't noted then), 'differ', 'uncompared',
+    'deep': as Replicas.comparison()'s}, or None"""
     if comparison is None:
         return None
     (only_a, only_b), total = comparison['only'], comparison.get('total')
-    found = {'onlyA': only_a, 'onlyB': only_b, 'totalA': None, 'totalB': None, 'share': None}
+    found = {'onlyA': only_a, 'onlyB': only_b, 'totalA': None, 'totalB': None, 'share': None,
+             # (The files both had that differed then, and how many of the same size weren't compared by contents; None if not noted)
+             'differ': comparison.get('differ'), 'uncompared': comparison.get('uncompared'), 'deep': comparison.get('deep', False)}
     # (Totals that can't be, e.g. none noted beside files apart, as a local replica's were before 2026-11-21: not known)
     if total and total[0] >= only_a and total[1] >= only_b:
         both, either = total[0] - only_a, total[0] + only_b
@@ -186,7 +189,7 @@ def routes(session):
                 'replicas': [dict(replica_info(path, known_replicas), record=found_records.get(path)) for path in all_paths],
                 'pairs': [pair_info(a, b, names, known_replicas) for a, b in known_replicas.pairs()],
                 # (The pairs being compared again, or that failed to be: Compare again, comparing.py)
-                'comparing': comparing.state(users.current()),
+                'comparing': comparing.state(),
                 'main': known_replicas.main_replica,
                 'inboxes': importing.inboxes()}
 
@@ -266,14 +269,17 @@ def routes(session):
         return change
 
     def compare_pairs(query, body):
-        """Compare a pair again (body['a'], body['b']), or all the user's (body['all']), in the background: comparing.py"""
+        """Compare a pair again (body['a'], body['b']), or all the user's (body['all']), in the background, quick or (body['deep'])
+        deep: web/comparing/"""
         known_replicas = replicas.load()
         pairs = known_replicas.pairs()
         if not body.get('all'):
             pairs = [pair for pair in pairs if set(pair) == {body.get('a'), body.get('b')}]
             if not pairs:
                 return {'ok': False, 'error': "Not one of your pairs."}
-        comparing.start(users.current(), pairs)
+        # (Deep: their contents too, a local replica's files all hashed first. A pair compared already isn't asked twice)
+        if not comparing.start(users.current(), pairs, deep=bool(body.get('deep'))):
+            return {'ok': False, 'error': "They're being compared already."}
         return {'ok': True}
 
     def set_mode(query, body):

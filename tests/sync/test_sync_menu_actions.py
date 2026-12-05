@@ -1,4 +1,7 @@
-"""What the sync menu's options do: browsing a way, refreshing and rescanning the replicas"""
+"""What the sync menu's options do: browsing a way, refreshing and rescanning the replicas (in the background, the
+menu shown meanwhile)"""
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -9,17 +12,32 @@ from dirdelta.sync import dirsync_main
 from dirdelta.sync import ways
 from dirdelta.sync.way import interactive_dir_sync
 from dirdelta.trees import localdiskdirtree
+from dirdelta.ui import picker
 from sync_menu_support import MainMenuTest
 
 
 class ActionsTest(MainMenuTest):
     """The options done"""
 
+    def picks_after_reading(self, answers, seen):
+        """A pick_option answering answers, which, as the picker does, shows the menu (shown_as()) while a replica's
+        read again, until it's done, noting each option's label in seen"""
+        def pick(*_, shown_as=None, **__):
+            if shown_as is not None:
+                for _ in range(500):
+                    shown = shown_as()
+                    seen.append(shown)
+                    if not any(isinstance(label, picker.Disabled) and 'in progress' in label.text for label in shown.values()):
+                        break
+                    time.sleep(0.01)
+            return answers.pop(0)
+        return pick
+
     def test_a_refresh_finds_each_ways_files_again_and_lists_its_files_anew(self):
         a = localdiskdirtree.LocalDiskDirTree('/a', silent=True)
         b = clouddirtree.CloudDirTree('cloud/b')
-        answers = ["Refresh LocalDisk:b's file list from Google Drive", dirsync_main.BACK]
-        with mock.patch('dirdelta.ui.picker.pick_option', side_effect=lambda *_, **__: answers.pop(0)), \
+        answers, seen = ["Refresh LocalDisk:b's file list from Google Drive", dirsync_main.BACK], []
+        with mock.patch('dirdelta.ui.picker.pick_option', side_effect=self.picks_after_reading(answers, seen)), \
                 mock.patch.object(b, 'refresh_from_drive') as refresh, \
                 mock.patch.object(elsewhere.Index, 'invalidate', autospec=True) as invalidate:
             dirsync_main._sync(a, b, '/a', '/b')
@@ -30,13 +48,12 @@ class ActionsTest(MainMenuTest):
     def test_a_failed_refresh_says_why_and_finds_nothing_again(self):
         a = localdiskdirtree.LocalDiskDirTree('/a', silent=True)
         b = clouddirtree.CloudDirTree('cloud/b')
-        answers = ["Refresh LocalDisk:b's file list from Google Drive", dirsync_main.BACK]
-        with mock.patch('dirdelta.ui.picker.pick_option', side_effect=lambda *_, **__: answers.pop(0)), \
+        answers, seen = ["Refresh LocalDisk:b's file list from Google Drive", dirsync_main.BACK], []
+        with mock.patch('dirdelta.ui.picker.pick_option', side_effect=self.picks_after_reading(answers, seen)), \
                 mock.patch.object(b, 'refresh_from_drive', side_effect=OSError('no network')):
             dirsync_main._sync(a, b, '/a', '/b')
-        title, lines, _, _ = self.show.call_args.args
-        self.assertEqual(title, 'Refresh cloud/b from Google Drive')
-        self.assertEqual(lines, ["Couldn't refresh it: no network"])
+        # (Said on its option, as the menu's shown again)
+        self.assertIn("(last time: couldn't: no network)", seen[-1]["Refresh LocalDisk:b's file list from Google Drive"])
         self.assertEqual(sorted(self.find_missing_calls), ['/a', '/b'])
 
     def test_the_chosen_way_is_browsed_and_the_menu_comes_back(self):
@@ -71,8 +88,8 @@ class ActionsTest(MainMenuTest):
     def test_rescanning_finds_each_ways_files_again(self):
         a = localdiskdirtree.LocalDiskDirTree('/a', silent=True)
         b = localdiskdirtree.LocalDiskDirTree('/b', silent=True)
-        answers = ['Rescan LocalDisk:b', dirsync_main.BACK]
-        with mock.patch('dirdelta.ui.picker.pick_option', side_effect=lambda *_, **__: answers.pop(0)), \
+        answers, seen = ['Rescan LocalDisk:b', dirsync_main.BACK], []
+        with mock.patch('dirdelta.ui.picker.pick_option', side_effect=self.picks_after_reading(answers, seen)), \
                 mock.patch.object(localdiskdirtree.LocalDiskDirTree, 'rescan') as rescan, \
                 mock.patch('dirdelta.matching.elsewhere.Index.invalidate', autospec=True) as invalidate:
             calls_before = len(self.find_missing_calls)
@@ -117,13 +134,26 @@ class ActionsTest(MainMenuTest):
     def test_a_rescan_that_fails_says_so_and_finds_nothing_again(self):
         a = localdiskdirtree.LocalDiskDirTree('/a', silent=True)
         b = localdiskdirtree.LocalDiskDirTree('/b', silent=True)
-        answers = ['Rescan LocalDisk:b', dirsync_main.BACK]
-        with mock.patch('dirdelta.ui.picker.pick_option', side_effect=lambda *_, **__: answers.pop(0)), \
+        answers, seen = ['Rescan LocalDisk:b', dirsync_main.BACK], []
+        with mock.patch('dirdelta.ui.picker.pick_option', side_effect=self.picks_after_reading(answers, seen)), \
                 mock.patch.object(localdiskdirtree.LocalDiskDirTree, 'rescan', side_effect=OSError('/b is gone')), \
                 mock.patch('dirdelta.matching.elsewhere.Index.invalidate', autospec=True) as invalidate:
             dirsync_main._sync(a, b, '/a', '/b')
         invalidate.assert_not_called()
-        self.assertEqual(self.show.call_args.args[0], "Couldn't rescan it")
+        self.assertEqual("Rescan LocalDisk:b (last time: couldn't: /b is gone)", seen[-1]['Rescan LocalDisk:b'])
+
+    def test_a_replica_read_again_leaves_the_menu_usable_saying_so_till_it_is(self):
+        a = localdiskdirtree.LocalDiskDirTree('/a', silent=True)
+        b = localdiskdirtree.LocalDiskDirTree('/b', silent=True)
+        answers, seen, reading = ['Rescan LocalDisk:b', dirsync_main.BACK], [], threading.Event()
+        with mock.patch('dirdelta.ui.picker.pick_option', side_effect=self.picks_after_reading(answers, seen)), \
+                mock.patch.object(localdiskdirtree.LocalDiskDirTree, 'rescan', side_effect=lambda: reading.wait(5)):
+            threading.Timer(0.2, reading.set).start()
+            dirsync_main._sync(a, b, '/a', '/b')
+        # The menu's shown again at once, its option greyed out while it's read, then offered again
+        shown = [one.get('Rescan LocalDisk:b') for one in seen]
+        self.assertIn(picker.Disabled('Rescan LocalDisk:b: rescanning... (in progress)'), shown)
+        self.assertIsNone(shown[-1])
 
     def test_browsing_uses_the_files_found_in_the_background(self):
         a = localdiskdirtree.LocalDiskDirTree('/a', silent=True)
