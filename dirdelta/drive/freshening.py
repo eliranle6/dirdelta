@@ -3,7 +3,6 @@ menu, the web version's pages), once the cache's list of one is over a day old: 
 quietly (nothing printed), one folder at a time, a folder once at a time; what goes wrong logged
 (errors.log), the cache then as it was"""
 import datetime
-import os
 import threading
 
 from dirdelta.drive import driveapi
@@ -40,8 +39,10 @@ def stale(cloud_paths, now=None):
 
 def refresh_stale(all_paths):
     """Read again, in a thread of its own, the cloud ones of all_paths whose list is stale (not the
-    ones being read already); none if Drive isn't signed in to. Returns the ones it's reading."""
-    if not os.path.exists(driveapi.TOKEN_PATH):
+    ones being read already); none if Drive isn't signed in to with a login good without the browser. Returns the
+    ones it's reading."""
+    from dirdelta.drive import connection
+    if not connection.is_connected():
         return []
     with _lock:
         found = [path for path in stale(path for path in dict.fromkeys(all_paths) if paths.is_cloud_path(path))

@@ -175,6 +175,13 @@ function replicaCard(replica) {
     const button = el('button', {class: 'small primary', onclick: () => mountReplica(replica, button)}, 'Mount');
     actions.push(button);
   }
+  // (Drive not connected: its login, in the browser of the computer dirdelta runs on)
+  if (replica.kind === 'drive' && !replica.there) {
+    actions.push(el('button', {class: 'small primary', disabled: replica.connecting,
+      title: 'Opens Google\'s login in the browser of the computer dirdelta runs on',
+      onclick: async () => { await api('POST', '/api/drive/connect'); load(); }},
+    replica.connecting ? 'Waiting for the login on the computer…' : 'Connect to Google Drive'));
+  }
   // (The main replica: every other is synced with it)
   actions.push(el('button', {class: 'small', onclick: async () => {
     await api('POST', '/api/replicas/main', {path: replica.isMain ? '' : replica.path}); load();

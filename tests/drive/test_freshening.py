@@ -43,8 +43,10 @@ class FresheningTest(unittest.TestCase):
         # (As the last one was read: how far it got, the others done)
         self.assertEqual([{'path': 'cloud/never', 'read': 5, 'expected': 10}], self.progress)
 
-    def test_nothing_is_read_without_a_drive_login(self):
-        with mock.patch('dirdelta.drive.driveapi.TOKEN_PATH', '/nonexistent/token.json'):
+    def test_nothing_is_read_without_a_drive_login_good_without_the_browser(self):
+        from dirdelta.drive import connection
+        self.addCleanup(setattr, connection, '_failed', None)
+        with mock.patch('dirdelta.drive.driveapi.can_log_in_quietly', return_value=False):
             self.assertEqual([], freshening.refresh_stale(['cloud/old']))
 
 

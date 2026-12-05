@@ -52,6 +52,22 @@ class HomeTest(WebTest):
         self.assertFalse(found[self.gone]['there'])
         self.assertEqual('not there', found[self.gone]['why'])
 
+    def test_drive_needing_a_login_in_the_browser_is_shown_not_connected_without_waiting_for_one(self):
+        from dirdelta.drive import connection
+        self.addCleanup(setattr, connection, '_failed', None)
+        login = threading.Event()
+        with mock.patch('dirdelta.drive.driveapi.can_log_in_quietly', return_value=False), \
+                mock.patch('dirdelta.drive.driveapi.service', side_effect=lambda: login.wait(5)):
+            found = self.call('GET', '/api/home')
+            drive = next(replica for replica in found['replicas'] if replica['path'] == 'cloud/photos')
+            self.assertEqual((False, 'not connected to Google Drive'), (drive['there'], drive['why']))
+            self.assertFalse(found['drive']['connected'])
+            # Connecting it is asked for: the login waits for the user in a thread of its own, not the page's
+            self.call('POST', '/api/drive/connect')
+            self.assertTrue(self.call('GET', '/api/home')['drive']['connecting'])
+            login.set()
+            self.wait_for(lambda: not connection.is_connecting())
+
     def test_every_two_replicas_are_a_pair_and_the_inboxes_are_apart(self):
         found = self.call('GET', '/api/home')
         self.assertEqual({frozenset((self.local, 'cloud/photos')), frozenset((self.gone, self.local)), frozenset((self.gone, 'cloud/photos'))},

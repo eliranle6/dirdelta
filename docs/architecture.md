@@ -70,6 +70,7 @@ The map (each module's docstring's first line; generated from the code):
 - `drive/`: Google Drive: its API, the cache of its file list, and a Drive folder as a replica
   - `clouddirtreefactory.py`: A Drive replica's tree, after asking whether to refresh its file list from Drive first
   - `freshening.py`: Reading the user's Drive replicas' and inboxes' lists again when dirdelta is opened (the start menu, the web version's Home, Replicas and Inboxes), once one is over a day old: in a thread, quietly (messages.quiet()), only if Drive's login needs no browser (driveapi.can_log_in_quietly()), errors to errors.log; refresh.py reads one folder at a time, so a sync's read waits for it
+  - `connection.py`: Whether Drive is connected, as the web pages say it (is_connected(): driveapi.can_log_in_quietly(), a 'no' kept a minute unless token.json changes), never logging in in the browser, which held Home's request ("Loading...") until someone did; connect(), from a Drive replica's card's Connect to Google Drive, logs in in a thread of its own, in the browser of the computer the daemon runs on
   - `driveapi.py`: dirdelta's connection to the Google Drive API (service()), logged in with the OAuth secrets in SECRETS_DIR: cr...
   - `clouddirtree/`: A Google Drive folder as a replica (CloudDirTree): its files read from the Drive cache (drivecache.py), copied...
     - `constants.py`: How a Drive tree's changes are made: how many at once, in what requests, retried how often

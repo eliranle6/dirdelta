@@ -4,7 +4,7 @@ a pair to sync (as a flow, see daemon.flow()), their inboxes, what's running; ha
 pausing it; and the users (users.py)"""
 import os
 
-from dirdelta.drive import driveapi
+from dirdelta.drive import connection
 from dirdelta.drive import drivecache
 from dirdelta.drive import freshening
 from dirdelta.hashes import hashcache
@@ -68,7 +68,9 @@ def replica_info(path, known_replicas):
              'look': known_replicas.looks.get(replicanames.label_key(path)) or {},
              'isMain': path == known_replicas.main_replica}
     if is_cloud:
-        found['there'], found['why'] = True, ''
+        found['there'] = connection.is_connected()
+        found['why'] = '' if found['there'] else "not connected to Google Drive"
+        found['connecting'] = connection.is_connecting()
         found['reading'] = next((one for one in freshening.reading() if one['path'] == path), None)
         found['listedAt'] = _when(replicainfo.cache_time(path))
     else:
@@ -104,9 +106,9 @@ def _files_of(path, is_cloud):
 
 def _is_there(path):
     """Whether the replica's own record can be looked at: a local one's dir is there (its disk mounted), a Drive one's
-    with a Drive login"""
+    with a Drive login good without the browser (not one waiting for someone to log in, holding the page)"""
     if paths.is_cloud_path(path):
-        return os.path.exists(driveapi.TOKEN_PATH)
+        return connection.is_connected()
     return mounts.unmounted(path) is None and os.path.isdir(path)
 
 
@@ -177,8 +179,9 @@ def routes(session):
                             'what': session.what}
                 if session.is_running else None,
                 'user': users.current(),
-                # (Signed in to Drive: its login is kept; whether it's still good is known when it's used)
-                'drive': {'connected': os.path.exists(driveapi.TOKEN_PATH), 'reading': freshening.reading()},
+                # (Signed in to Drive with a login that's still good; or logging in, connect())
+                'drive': {'connected': connection.is_connected(), 'connecting': connection.is_connecting(),
+                          'reading': freshening.reading()},
                 'phones': [dict(sources.describe(path), name=name, path=path) for name, path in sources.phones()],
                 'replicas': [dict(replica_info(path, known_replicas), record=found_records.get(path)) for path in all_paths],
                 'pairs': [pair_info(a, b, names, known_replicas) for a, b in known_replicas.pairs()],
@@ -203,6 +206,11 @@ def routes(session):
         else:
             from dirdelta.screens.hashes_screen import dashboard_actions
             dashboard_actions.start_hashing(path, body.get('media', True) is not False)
+        return {'ok': True}
+
+    def connect_drive(query, body):
+        """Log in to Drive, in the browser of the computer the daemon runs on (connection.connect())"""
+        connection.connect()
         return {'ok': True}
 
     def running(query, body):
@@ -305,7 +313,7 @@ def routes(session):
         return {'ok': True, 'name': name}
 
     return {('GET', '/api/home'): home, ('POST', '/api/home/hash'): hash_replica,
-            ('GET', '/api/running'): running, ('GET', '/api/users'): user_list, ('POST', '/api/users/add'): add_user,
+            ('GET', '/api/running'): running, ('POST', '/api/drive/connect'): connect_drive, ('GET', '/api/users'): user_list, ('POST', '/api/users/add'): add_user,
             ('POST', '/api/users/email'): set_email, ('POST', '/api/users/notify'): set_notify, ('POST', '/api/mode'): set_mode, ('POST', '/api/replicas/name'): name_replica,
             ('POST', '/api/replicas/main'): set_main, ('POST', '/api/pairs/add'): change_pair(True),
             ('POST', '/api/pairs/remove'): change_pair(False), ('POST', '/api/pairs/compare'): compare_pairs}
