@@ -203,25 +203,21 @@ async function loadList() {
   const folders = data.inboxes.filter(inbox => !['phone', 'newphone'].includes(inbox.kind));
   // (The user's phones, counted; and any plugged in that isn't one of theirs, first, to add)
   const phones = data.inboxes.filter(inbox => inbox.kind === 'phone'), newPhones = data.inboxes.filter(inbox => inbox.kind === 'newphone');
-  const jump = kindJump, block = (id, iconName, title, text, cards, extra) => kindBlock(id, iconName, title, text, cards, extra || '');
-  const parts = [...kindParts([
-      {jump: jump('unsorted', 'inbox', 'Unsorted folders', thereOutOf(folders) + ' there', inboxesTone(folders)),
-       block: block('unsorted', 'inbox', 'Unsorted folders',
-         '',
-         folders.length ? folders.map(inboxCard) : el('p', {class: 'note'}, 'None yet: add one below.'), folderAdder('inbox'))},
-      {jump: jump('phones', 'phone', 'Phones\' photos', newPhones.length ? 'A new phone is plugged in' : thereOutOf(phones) + ' plugged in',
-         newPhones.length ? 'warn' : inboxesTone(phones)),
-       block: block('phones', 'phone', 'Phones\' photos',
-         '',
-         newPhones.concat(phones).length ? newPhones.concat(phones).map(inboxCard) : el('p', {class: 'note'}, 'No phones yet.'),
-         phoneAdder(newPhones))}],
-      {add: 'unsorted'})];
+  // (Each a box in its own color, both shown, not sub-tabs: what's in each and its status dot under its title)
+  const said = (note, tone) => [el('span', {class: 'status ' + tone, title: STATUS_WORDS[tone]}), ' ', note];
+  const parts = [el('div', {class: 'kindboxes'},
+    kindBlock('unsorted', 'inbox', 'Unsorted folders', said(thereOutOf(folders) + ' there', inboxesTone(folders)),
+      folders.length ? folders.map(inboxCard) : el('p', {class: 'note'}, 'None yet: add one below.'), folderAdder('inbox')),
+    kindBlock('phones', 'phone', 'Phones\' photos',
+      said(newPhones.length ? 'A new phone is plugged in' : thereOutOf(phones) + ' plugged in', newPhones.length ? 'warn' : inboxesTone(phones)),
+      newPhones.concat(phones).length ? newPhones.concat(phones).map(inboxCard) : el('p', {class: 'note'}, 'No phones yet.'),
+      phoneAdder(newPhones)))];
   const main = document.getElementById('main');
   if (!main.contains(document.activeElement) || document.activeElement === document.body) main.replaceChildren(...parts);
   // (A link to a kind, e.g. Home's to #phones, goes to it once it's drawn: once)
   const kind = !page.scrolled && ['unsorted', 'phones', 'add'].includes(location.hash.slice(1)) ? location.hash.slice(1) : null;
   page.scrolled = true;
-  if (kind && layout() === 'blocks') document.getElementById(kind === 'add' ? 'unsorted' : kind).scrollIntoView();
+  if (kind) document.getElementById(kind === 'add' ? 'unsorted' : kind).scrollIntoView();
   later(5);
 }
 

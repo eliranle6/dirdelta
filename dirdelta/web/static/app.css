@@ -757,3 +757,10 @@ button[class*="tone-"]:disabled { color: var(--disabled); }
 .fillmenu .compareway:hover:not(:disabled), .fillmenu .compareway:focus-visible { border-color: var(--line); background: var(--bg); }
 .fillmenu .compareway:disabled { opacity: .55; }
 .fillmenu .compareway .note { display: block; font-size: 12px; line-height: 1.35; }
+
+/* The Inboxes tab's two kinds, each a box in its color, both shown (no sub-tabs): side by side where there's room */
+.kindboxes { display: grid; grid-template-columns: 1fr; gap: 14px; align-items: start; }
+@media (min-width: 1100px) { .kindboxes { grid-template-columns: 1fr 1fr; } }
+.kindhead p .status { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: 0; }
+.kindhead p .status.ok { background: var(--green); } .kindhead p .status.warn { background: var(--yellow); }
+.kindhead p .status.bad { background: var(--red); }
